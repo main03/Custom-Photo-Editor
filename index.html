@@ -1,0 +1,508 @@
+<!--
+Basic Custom Photo Editor (single-file)
+Features included:
+1. Open image (file input + drag & drop)
+2. Fit-to-canvas image loading
+3. Undo (history), Clear
+4. Filters: Brightness, Contrast, Saturation (slider preview + apply)
+5. Rotate (90°), Flip Horizontal/Vertical
+6. Crop using click-drag selection
+7. Brush drawing with color & size
+8. Add text (click to place)
+9. Export / Download image
+
+How to use (quick):
+- Open the file in a browser (save as basic-photo-editor.html) or paste into an HTML file.
+- Drop or choose an image. Use sliders and tools to edit.
+- Click 'Download' to save the result.
+
+This single-file editor uses only vanilla JS and Canvas 2D API. It keeps a small undo history.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Basic Photo Editor — Vanilla JS</title>
+  <style>
+    :root{ --panel-bg:#0f1724; --accent:#22c55e; --muted:#94a3b8; }
+    html,body{ height:100%; margin:0; font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto, "Helvetica Neue", Arial; background:#0b1220; color:#e6eef6 }
+    .app{ display:flex; gap:16px; padding:18px; box-sizing:border-box; height:100vh }
+    .panel{ width:320px; background:linear-gradient(180deg,#061021,#07162a); border-radius:12px; padding:16px; box-shadow:0 6px 18px rgba(2,6,23,0.6); overflow:auto }
+    h1{ font-size:18px; margin:0 0 10px }
+    label{ display:block; font-size:13px; color:var(--muted); margin-top:12px }
+    input[type="range"]{ width:100% }
+    .row{ display:flex; gap:8px; align-items:center }
+    button{ background:#0b1220; color:#e6eef6; border:1px solid rgba(255,255,255,0.06); padding:8px 10px; border-radius:8px; cursor:pointer }
+    button.primary{ background:var(--accent); color:#042017; border:none }
+    .small{ padding:6px 8px; font-size:13px }
+    .editor{ flex:1; display:flex; align-items:center; justify-content:center }
+    .canvas-wrap{ background:linear-gradient(180deg,#061726,#071a2e); padding:12px; border-radius:12px; box-shadow:inset 0 1px 0 rgba(255,255,255,0.03); }
+    canvas{ background:#111827; border-radius:6px; display:block; max-width:calc(100vw - 420px); height:auto }
+    .controls-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px }
+    .muted{ color:var(--muted); font-size:13px }
+    .tools{ display:flex; gap:6px; flex-wrap:wrap; margin-top:8px }
+    .color-input{ padding:3px }
+    .flex-between{ display:flex; justify-content:space-between; align-items:center }
+    .hint{ font-size:12px; color:#9fbad0; margin-top:8px }
+    .drop-zone{ border:2px dashed rgba(255,255,255,0.04); padding:8px; text-align:center; border-radius:8px; margin-top:8px }
+    .footer-note{ font-size:12px; color:#8aa6bf; margin-top:10px }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel">
+      <h1>Basic Photo Editor</h1>
+      <div class="muted">Vanilla JS • Canvas 2D • No libraries</div>
+
+      <label>Open image</label>
+      <input id="fileInput" type="file" accept="image/*" />
+      <div class="drop-zone" id="dropZone">Or drag & drop image here</div>
+
+      <label>Tools</label>
+      <div class="tools">
+        <button id="undoBtn" class="small">Undo</button>
+        <button id="clearBtn" class="small">Clear</button>
+        <button id="rotateBtn" class="small">Rotate 90°</button>
+        <button id="flipHBtn" class="small">Flip H</button>
+        <button id="flipVBtn" class="small">Flip V</button>
+        <button id="cropToggleBtn" class="small">Crop</button>
+        <button id="drawToggleBtn" class="small">Draw</button>
+        <button id="textToggleBtn" class="small">Text</button>
+      </div>
+
+      <div id="drawTools" style="display:none; margin-top:8px">
+        <label>Brush Size</label>
+        <input id="brushSize" type="range" min="1" max="100" value="6" />
+        <label>Brush Color</label>
+        <input id="brushColor" class="color-input" type="color" value="#ffeb3b" />
+      </div>
+
+      <div id="textTools" style="display:none; margin-top:8px">
+        <label>Text</label>
+        <input id="textInput" placeholder="Type text then click canvas" style="width:100%" />
+        <label>Font size</label>
+        <input id="fontSize" type="number" min="8" max="200" value="36" style="width:100%" />
+        <label>Text Color</label>
+        <input id="textColor" class="color-input" type="color" value="#ffffff" />
+      </div>
+
+      <label>Filters (move to preview — release to confirm)</label>
+      <div>
+        <div class="row"><div class="muted">Brightness</div><div id="brightnessVal" class="muted">100%</div></div>
+        <input id="brightness" type="range" min="0" max="200" value="100" />
+        <div class="row"><div class="muted">Contrast</div><div id="contrastVal" class="muted">100%</div></div>
+        <input id="contrast" type="range" min="0" max="200" value="100" />
+        <div class="row"><div class="muted">Saturation</div><div id="saturationVal" class="muted">100%</div></div>
+        <input id="saturation" type="range" min="0" max="300" value="100" />
+      </div>
+
+      <div style="margin-top:10px" class="row">
+        <button id="applyFiltersBtn" class="small">Apply Filters</button>
+        <button id="resetFiltersBtn" class="small">Reset</button>
+      </div>
+
+      <div style="margin-top:12px" class="row">
+        <button id="mergeBtn" class="small">Merge / Bake Layers</button>
+        <button id="downloadBtn" class="primary small">Download PNG</button>
+      </div>
+
+      <div class="hint">Tip: Undo before major operations. Filters preview while dragging (release to finalize).</div>
+      <div class="footer-note">Created with ❤️ — ask me to add layers, masks, history panel, or Crop-aspect presets.</div>
+    </div>
+
+    <div class="editor">
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="900" height="600"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Basic editor implementation
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+
+    // UI elements
+    const undoBtn = document.getElementById('undoBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const rotateBtn = document.getElementById('rotateBtn');
+    const flipHBtn = document.getElementById('flipHBtn');
+    const flipVBtn = document.getElementById('flipVBtn');
+    const cropToggleBtn = document.getElementById('cropToggleBtn');
+    const drawToggleBtn = document.getElementById('drawToggleBtn');
+    const textToggleBtn = document.getElementById('textToggleBtn');
+    const drawTools = document.getElementById('drawTools');
+    const textTools = document.getElementById('textTools');
+    const brushSize = document.getElementById('brushSize');
+    const brushColor = document.getElementById('brushColor');
+    const textInput = document.getElementById('textInput');
+    const fontSize = document.getElementById('fontSize');
+    const textColor = document.getElementById('textColor');
+
+    const brightness = document.getElementById('brightness');
+    const contrast = document.getElementById('contrast');
+    const saturation = document.getElementById('saturation');
+    const brightnessVal = document.getElementById('brightnessVal');
+    const contrastVal = document.getElementById('contrastVal');
+    const saturationVal = document.getElementById('saturationVal');
+    const applyFiltersBtn = document.getElementById('applyFiltersBtn');
+    const resetFiltersBtn = document.getElementById('resetFiltersBtn');
+    const mergeBtn = document.getElementById('mergeBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    // State
+    let drawing = false;
+    let drawingMode = false;
+    let textMode = false;
+    let cropMode = false;
+    let selecting = false;
+    let selection = null; // {x,y,w,h}
+
+    const history = [];
+    const MAX_HISTORY = 20;
+
+    // For slider-preview
+    let sliderOrigData = null;
+
+    // Utility: push current canvas state to history
+    function pushHistory() {
+      try {
+        if (history.length >= MAX_HISTORY) history.shift();
+        history.push(canvas.toDataURL('image/png'));
+        updateUndoButton();
+      } catch (e) { console.warn('history push failed', e) }
+    }
+
+    function updateUndoButton() {
+      undoBtn.disabled = history.length === 0;
+    }
+
+    function undo() {
+      if (!history.length) return; 
+      const data = history.pop();
+      const img = new Image();
+      img.onload = () => {
+        canvas.width = img.width; canvas.height = img.height;
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img,0,0);
+      };
+      img.src = data;
+      updateUndoButton();
+    }
+
+    function clearCanvas() {
+      pushHistory();
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      // fill background
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+    }
+
+    // Load image file
+    function loadFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          // set canvas to a reasonable size (fit within 1200x800)
+          const maxW = Math.min(window.innerWidth - 420, 1200);
+          const maxH = Math.min(window.innerHeight - 120, 900);
+          let w = img.width, h = img.height;
+          const ratio = Math.min(maxW / w, maxH / h, 1);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+          canvas.width = w; canvas.height = h;
+          ctx.clearRect(0,0,w,h);
+          ctx.drawImage(img, 0, 0, w, h);
+          pushHistory();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // Drag & drop
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.style.opacity = '0.8' });
+    dropZone.addEventListener('dragleave', e => { dropZone.style.opacity = '1' });
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault(); dropZone.style.opacity = '1';
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadFile(f);
+    });
+
+    fileInput.addEventListener('change', e => loadFile(e.target.files[0]));
+
+    // Filters preview helpers
+    function getFilterString() {
+      return `brightness(${brightness.value}%) contrast(${contrast.value}%) saturate(${saturation.value}%)`;
+    }
+
+    function applyFiltersDestructive() {
+      // Apply current filters to the existing canvas image destructively.
+      pushHistory();
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.width; tmp.height = canvas.height;
+      const tctx = tmp.getContext('2d');
+      tctx.filter = getFilterString();
+      // draw existing image onto tmp with filters
+      tctx.drawImage(canvas, 0, 0);
+      // copy back
+      canvas.width = tmp.width; canvas.height = tmp.height;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(tmp,0,0);
+      // reset sliders to 100/100/100 (optional keep values)
+    }
+
+    applyFiltersBtn.addEventListener('click', () => {
+      applyFiltersDestructive();
+    });
+
+    resetFiltersBtn.addEventListener('click', () => {
+      brightness.value = 100; contrast.value = 100; saturation.value = 100;
+      brightnessVal.textContent = '100%'; contrastVal.textContent = '100%'; saturationVal.textContent = '100%';
+      // redraw last state without filters (no-op if not tracking original)
+      // For safety we won't alter canvas here.
+    });
+
+    // Slider live-preview logic: take a snapshot on start, draw the snapshot with canvas filter during input
+    function onSliderPointerDown(e) {
+      if (!canvas.width) return;
+      sliderOrigData = canvas.toDataURL('image/png');
+      // push history so user can undo the whole filter change
+      pushHistory();
+    }
+
+    function onSliderInput() {
+      brightnessVal.textContent = brightness.value + '%';
+      contrastVal.textContent = contrast.value + '%';
+      saturationVal.textContent = saturation.value + '%';
+      if (!sliderOrigData) return;
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.filter = getFilterString();
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.filter = 'none';
+      };
+      img.src = sliderOrigData;
+    }
+
+    function onSliderPointerUp() {
+      // finalize — slider changes are already drawn onto canvas, clear sliderOrigData
+      sliderOrigData = null;
+    }
+
+    [brightness, contrast, saturation].forEach(el => {
+      el.addEventListener('pointerdown', onSliderPointerDown);
+      el.addEventListener('input', onSliderInput);
+      el.addEventListener('pointerup', onSliderPointerUp);
+      el.addEventListener('change', onSliderPointerUp);
+    });
+
+    // Rotate (90 degrees clockwise) — operates on current canvas image
+    rotateBtn.addEventListener('click', () => {
+      if (!canvas.width) return;
+      pushHistory();
+      const tmp = document.createElement('canvas');
+      tmp.width = canvas.height; tmp.height = canvas.width;
+      const tctx = tmp.getContext('2d');
+      // rotate + draw
+      tctx.translate(tmp.width/2, tmp.height/2);
+      tctx.rotate(Math.PI/2);
+      tctx.drawImage(canvas, -canvas.width/2, -canvas.height/2);
+      // set canvas to new size and draw
+      canvas.width = tmp.width; canvas.height = tmp.height;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(tmp, 0, 0);
+    });
+
+    flipHBtn.addEventListener('click', () => {
+      if (!canvas.width) return;
+      pushHistory();
+      const tmp = document.createElement('canvas'); tmp.width = canvas.width; tmp.height = canvas.height;
+      const tctx = tmp.getContext('2d');
+      tctx.translate(tmp.width, 0); tctx.scale(-1,1);
+      tctx.drawImage(canvas, 0,0);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(tmp,0,0);
+    });
+
+    flipVBtn.addEventListener('click', () => {
+      if (!canvas.width) return;
+      pushHistory();
+      const tmp = document.createElement('canvas'); tmp.width = canvas.width; tmp.height = canvas.height;
+      const tctx = tmp.getContext('2d');
+      tctx.translate(0, tmp.height); tctx.scale(1,-1);
+      tctx.drawImage(canvas, 0,0);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(tmp,0,0);
+    });
+
+    // Crop selection handling
+    let selStart = null;
+    function drawSelectionOverlay() {
+      // just draw overlay on top of canvas via its context (temporary)
+      // We'll re-render the main canvas and draw selection rectangle as translucent overlay
+      // To simplify, we maintain the selection visually but it will be erased on redraw; selection only shown while selecting
+      // We'll draw a semi-transparent rectangle
+      // For now, we will draw selection by creating an overlay element on top of canvas using CSS. Simpler approach: draw a border directly into canvas then restore from history snapshot.
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((e.clientX - rect.left) * (canvas.width / rect.width));
+      const y = Math.round((e.clientY - rect.top) * (canvas.height / rect.height));
+
+      if (cropMode) {
+        selecting = true; selStart = {x,y}; selection = null;
+      } else if (drawingMode) {
+        pushHistory();
+        drawing = true; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = brushSize.value; ctx.strokeStyle = brushColor.value; ctx.beginPath(); ctx.moveTo(x,y);
+      } else if (textMode) {
+        // draw text at clicked position
+        pushHistory();
+        ctx.fillStyle = textColor.value; ctx.font = `${parseInt(fontSize.value)}px sans-serif`;
+        ctx.fillText(textInput.value || 'Text', x, y);
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((e.clientX - rect.left) * (canvas.width / rect.width));
+      const y = Math.round((e.clientY - rect.top) * (canvas.height / rect.height));
+
+      if (selecting && selStart) {
+        // draw selection preview: we will restore last image from history top (temporarily) and draw rect on top
+        const last = history[history.length - 1];
+        if (last) {
+          const img = new Image();
+          img.onload = () => {
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(img,0,0);
+            const sx = Math.min(selStart.x, x), sy = Math.min(selStart.y, y);
+            const sw = Math.abs(x - selStart.x), sh = Math.abs(y - selStart.y);
+            ctx.save(); ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 2; ctx.setLineDash([6,6]);
+            ctx.strokeRect(sx + 0.5, sy + 0.5, sw, sh);
+            ctx.fillStyle = 'rgba(34,197,94,0.12)'; ctx.fillRect(sx, sy, sw, sh);
+            ctx.restore();
+          };
+          img.src = last;
+        }
+      }
+
+      if (drawing && drawingMode) {
+        ctx.lineTo(x,y); ctx.stroke();
+      }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (selecting && selStart) {
+        const rect = canvas.getBoundingClientRect();
+        const x = Math.round((e.clientX - rect.left) * (canvas.width / rect.width));
+        const y = Math.round((e.clientY - rect.top) * (canvas.height / rect.height));
+        const sx = Math.min(selStart.x, x), sy = Math.min(selStart.y, y);
+        const sw = Math.abs(x - selStart.x), sh = Math.abs(y - selStart.y);
+        selection = {x:sx,y:sy,w:sw,h:sh};
+        selecting = false; selStart = null;
+        // final preview drawn — user can now click 'Crop' button again to apply
+      }
+      if (drawing && drawingMode) {
+        drawing = false; ctx.closePath();
+      }
+    });
+
+    // Crop apply (when cropMode active and selection present, clicking Crop button applies the crop)
+    cropToggleBtn.addEventListener('click', () => {
+      if (!canvas.width) return;
+      if (!cropMode) {
+        cropMode = true; cropToggleBtn.classList.add('active'); cropToggleBtn.textContent = 'Cropping: drag to select';
+      } else {
+        // if selection exists apply
+        if (selection && selection.w > 5 && selection.h > 5) {
+          pushHistory();
+          const tmp = document.createElement('canvas'); tmp.width = selection.w; tmp.height = selection.h;
+          const tctx = tmp.getContext('2d');
+          // draw portion from current canvas
+          tctx.drawImage(canvas, selection.x, selection.y, selection.w, selection.h, 0, 0, selection.w, selection.h);
+          // set main canvas to cropped size
+          canvas.width = tmp.width; canvas.height = tmp.height;
+          ctx.clearRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(tmp,0,0);
+          // clear selection
+          selection = null;
+        }
+        cropMode = false; cropToggleBtn.classList.remove('active'); cropToggleBtn.textContent = 'Crop';
+      }
+    });
+
+    // Draw toggle
+    drawToggleBtn.addEventListener('click', () => {
+      drawingMode = !drawingMode; textMode = false; cropMode = false;
+      drawTools.style.display = drawingMode ? 'block' : 'none';
+      textTools.style.display = textMode ? 'block' : 'none';
+      drawToggleBtn.classList.toggle('active');
+      textToggleBtn.classList.remove('active');
+      cropToggleBtn.classList.remove('active');
+    });
+
+    // Text toggle
+    textToggleBtn.addEventListener('click', () => {
+      textMode = !textMode; drawingMode = false; cropMode = false;
+      textTools.style.display = textMode ? 'block' : 'none';
+      drawTools.style.display = drawingMode ? 'block' : 'none';
+      textToggleBtn.classList.toggle('active');
+      drawToggleBtn.classList.remove('active');
+      cropToggleBtn.classList.remove('active');
+    });
+
+    // Merge/bake layers (no separate layers in this simple editor, but function keeps symmetry)
+    mergeBtn.addEventListener('click', () => {
+      // currently everything drawn is already in canvas; this button could be used to push history
+      pushHistory();
+      alert('Canvas state merged (history snapshot saved). You can undo if needed.');
+    });
+
+    // Download
+    downloadBtn.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'edited-image.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    });
+
+    // Undo & clear
+    undoBtn.addEventListener('click', () => undo());
+    clearBtn.addEventListener('click', () => { if (confirm('Clear canvas? You can undo.') ) clearCanvas(); });
+
+    // Keyboard shortcuts: Ctrl+Z undo
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    });
+
+    // Helper: push initial blank state
+    function initBlank() {
+      canvas.width = 900; canvas.height = 600;
+      ctx.fillStyle = '#111827'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      history.length = 0; pushHistory();
+    }
+
+    initBlank(); updateUndoButton();
+
+    // Some safety: disable tool actions when no image loaded
+    function hasImage() { return !!(canvas.width && canvas.height); }
+
+    // small UX: disable buttons if no content
+    setInterval(() => {
+      const has = hasImage();
+      rotateBtn.disabled = flipHBtn.disabled = flipVBtn.disabled = downloadBtn.disabled = !has;
+    }, 800);
+
+    // Done
+  </script>
+</body>
+</html>
